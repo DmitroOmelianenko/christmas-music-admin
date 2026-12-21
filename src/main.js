@@ -125,6 +125,7 @@ function renderDashboard() {
 
         <nav class="navigation">
           <button class="nav-item active" data-page="orders">♫ Замовлення</button>
+          <button class="nav-item" data-page="shift">✦ Закриття зміни</button>
 
           ${currentRole === 'owner'
             ? '<button class="nav-item" data-page="admins">♙ Адміністратори</button>'
@@ -172,9 +173,12 @@ function renderDashboard() {
       if (button.dataset.page === 'orders') {
         document.querySelector('#pageTitle').textContent = 'Замовлення';
         renderOrdersPage();
-      } else {
+      } else if (button.dataset.page === 'admins') {
         document.querySelector('#pageTitle').textContent = 'Адміністратори';
         renderAdminsPage();
+      } else if (button.dataset.page === 'shift') {
+        document.querySelector('#pageTitle').textContent = 'Закриття зміни';
+        renderShiftPage();
       }
     });
   });
@@ -318,7 +322,7 @@ function renderOrders() {
       <article class="order-card">
         <div class="order-top">
           <div>
-            <span class="order-number">ЗАМОВЛЕННЯ №${order.id}</span>
+            <span class="order-number">ЗАМОВЛЕННЯ №${escapeHTML(order.id)}</span>
             <span class="status status-${escapeHTML(order.status)}">
               ${labels[order.status] || 'Невідомо'}
             </span>
@@ -343,8 +347,8 @@ function renderOrders() {
 
         ${order.status === 'pending' ? `
           <div class="order-actions">
-            <button class="button button-approve" data-approve="${order.id}">✓ Схвалити</button>
-            <button class="button button-reject" data-reject="${order.id}">✕ Відхилити</button>
+            <button class="button button-approve" data-approve="${escapeHTML(order.id)}">✓ Схвалити</button>
+            <button class="button button-reject" data-reject="${escapeHTML(order.id)}">✕ Відхилити</button>
           </div>
         ` : ''}
       </article>
@@ -556,6 +560,202 @@ async function removeAdmin(userId) {
   await loadAdmins();
 }
 
+// SHIFT CLOSING
+function renderShiftPage() {
+  document.querySelector('#pageContent').innerHTML = `
+    <section class="shift-card">
+      <div class="shift-icon">✦</div>
+
+      <p class="eyebrow">ЗАВЕРШЕННЯ РОБОТИ</p>
+      <h2>Закриття зміни</h2>
+
+      <p class="shift-description">
+        Завершуй роботу після закінчення заходу.
+        Усі пісенні заявки, повідомлення та записи черги
+        будуть очищені. Наступна зміна почнеться з першого номера.
+      </p>
+
+      <div class="shift-warning">
+        <strong>Увага!</strong>
+        <span>
+          Цю дію неможливо скасувати. Облікові записи адміністраторів
+          та історія закриття змін залишаться.
+        </span>
+      </div>
+
+      <button class="button button-reject shift-close-button"
+        id="openShiftModal">
+        <span>🔒</span> Закрити зміну
+      </button>
+    </section>
+  `;
+
+  document.querySelector('#openShiftModal')
+    .addEventListener('click', openShiftModal);
+}
+
+function openShiftModal() {
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay shift-modal-overlay';
+
+  modal.innerHTML = `
+    <form class="modal-card shift-modal" id="shiftForm">
+      <button type="button" class="modal-close" id="closeShiftModal">×</button>
+
+      <div class="shift-modal-icon">🔐</div>
+
+      <p class="eyebrow">ПІДТВЕРДЖЕННЯ ДІЇ</p>
+      <h2>Точно закриваємо зміну?</h2>
+
+      <p class="muted">
+        Для продовження введи пароль закриття зміни
+        та фразу підтвердження.
+      </p>
+
+      <label>Пароль закриття</label>
+      <input
+        id="shiftPassword"
+        type="password"
+        placeholder="Введи спеціальний пароль"
+        autocomplete="off"
+        required
+      >
+
+      <label>Підтвердження</label>
+      <input
+        id="shiftConfirmation"
+        type="text"
+        placeholder="Напиши ЗАКРИТИ ЗМІНУ"
+        autocomplete="off"
+        required
+      >
+
+      <p class="error" id="shiftError" hidden></p>
+
+      <button class="button button-reject button-full"
+        id="confirmShiftButton" type="submit">
+        Закрити зміну остаточно
+      </button>
+
+      <button class="button button-secondary button-full"
+        id="cancelShiftButton" type="button">
+        Скасувати
+      </button>
+    </form>
+  `;
+
+  document.body.appendChild(modal);
+
+  const close = () => modal.remove();
+
+  modal.querySelector('#closeShiftModal').addEventListener('click', close);
+  modal.querySelector('#cancelShiftButton').addEventListener('click', close);
+
+  modal.addEventListener('click', event => {
+    if (event.target === modal) close();
+  });
+
+  modal.querySelector('#shiftForm').addEventListener('submit', async event => {
+    event.preventDefault();
+
+    const password = modal.querySelector('#shiftPassword').value;
+    const confirmation = modal.querySelector('#shiftConfirmation').value.trim();
+    const errorElement = modal.querySelector('#shiftError');
+    const button = modal.querySelector('#confirmShiftButton');
+
+    if (confirmation !== 'ЗАКРИТИ ЗМІНУ') {
+      errorElement.textContent = 'Введи точно: ЗАКРИТИ ЗМІНУ';
+      errorElement.hidden = false;
+      return;
+    }
+
+    if (!password) {
+      errorElement.textContent = 'Введи пароль закриття зміни.';
+      errorElement.hidden = false;
+      return;
+    }
+
+    button.disabled = true;
+    button.textContent = 'Закриваємо зміну...';
+    errorElement.hidden = true;
+
+    const { data, error } = await supabase.rpc('admin_close_shift', {
+      p_password: password
+    });
+
+    if (error) {
+      console.error(error);
+
+      errorElement.textContent =
+        error.message.includes('Неправильний пароль')
+          ? 'Неправильний пароль. Спробуй ще раз.'
+          : 'Не вдалося закрити зміну. Перевір налаштування або права доступу.';
+
+      errorElement.hidden = false;
+      button.disabled = false;
+      button.textContent = 'Закрити зміну остаточно';
+      return;
+    }
+
+    if (!data?.success) {
+      errorElement.textContent = 'Не вдалося підтвердити закриття зміни.';
+      errorElement.hidden = false;
+      button.disabled = false;
+      button.textContent = 'Закрити зміну остаточно';
+      return;
+    }
+
+    close();
+
+    orders = [];
+    activeFilter = 'all';
+    searchValue = '';
+
+    document.querySelector('#pageContent').innerHTML = `
+      <section class="shift-finished">
+        <div class="finished-icon">✓</div>
+
+        <p class="eyebrow">CHRISTMAS MUSIC</p>
+        <h2>Зміну успішно закрито!</h2>
+
+        <p class="finished-description">
+          Усі пісенні дані очищені. Можна готуватися до наступної зміни.
+        </p>
+
+        <div class="finished-stats">
+          <div>
+            <strong>${Number(data.deleted_orders) || 0}</strong>
+            <span>Видалено заявок</span>
+          </div>
+          <div>
+            <strong>${Number(data.deleted_queue) || 0}</strong>
+            <span>Видалено пісень із черги</span>
+          </div>
+        </div>
+
+        <div class="finished-note">
+          <span>✦</span>
+          Нумерацію скинуто. Наступна зміна почнеться з №1.
+        </div>
+
+        <button class="button button-primary" id="backToOrders">
+          Повернутися до замовлень
+        </button>
+      </section>
+    `;
+
+    document.querySelector('#backToOrders').addEventListener('click', () => {
+      document.querySelectorAll('[data-page]').forEach(item =>
+        item.classList.remove('active')
+      );
+
+      document.querySelector('[data-page="orders"]').classList.add('active');
+      document.querySelector('#pageTitle').textContent = 'Замовлення';
+      renderOrdersPage();
+    });
+  });
+}
+
 // NOTIFICATIONS
 function showToast(message, type = 'success') {
   const container = document.querySelector('#toastContainer');
@@ -583,8 +783,10 @@ await checkSession();
 
 // AUTO REFRESH
 setInterval(() => {
-  if (currentUser &&
-      document.querySelector('#pageTitle')?.textContent === 'Замовлення') {
+  if (
+    currentUser &&
+    document.querySelector('#pageTitle')?.textContent === 'Замовлення'
+  ) {
     loadOrders();
   }
 }, 10000);
